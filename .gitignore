@@ -1,0 +1,38 @@
+# --- build output and dependencies ---
+node_modules
+.next
+out
+build
+*.tsbuildinfo
+
+# --- notes: keep all markdown private except README (judges need it) ---
+*.md
+!README.md
+
+# --- secrets and local settings ---
+.env
+.env.*
+!.env.example
+.vercel
+supabase/.temp
+supabase/.branches
+
+# --- keys and wallets (never commit) ---
+*.key
+*.pem
+*.p12
+key
+exported-key
+ckb/
+fiber/
+fiber-testnet/
+node1/
+node2/
+*secret*
+*password*
+*credentials*
+
+# --- logs and OS clutter ---
+*.log
+npm-debug.log*
+.DS_Store
