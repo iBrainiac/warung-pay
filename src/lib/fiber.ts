@@ -38,9 +38,15 @@ export interface PayerNode {
 }
 
 export class FiberError extends Error {
-  constructor(message: string, readonly code?: number) {
+  /** true when the node could not be reached at all (stopped, wrong URL, network). */
+  readonly unreachable: boolean;
+  readonly code?: number;
+
+  constructor(message: string, opts: { code?: number; unreachable?: boolean } = {}) {
     super(message);
     this.name = "FiberError";
+    this.code = opts.code;
+    this.unreachable = opts.unreachable ?? false;
   }
 }
 
@@ -60,12 +66,18 @@ async function rpcCall<T>(url: string, method: string, params?: unknown): Promis
       signal: AbortSignal.timeout(15_000),
     });
   } catch (e) {
-    throw new FiberError(`Cannot reach Fiber node at ${url} (${method}): ${(e as Error).message}`);
+    throw new FiberError(`Cannot reach Fiber node at ${url} (${method}): ${(e as Error).message}`, {
+      unreachable: true,
+    });
   }
-  if (!res.ok) throw new FiberError(`Fiber node at ${url} answered HTTP ${res.status} to ${method}`);
+  if (!res.ok) {
+    throw new FiberError(`Fiber node at ${url} answered HTTP ${res.status} to ${method}`, {
+      unreachable: res.status >= 500,
+    });
+  }
 
   const body = (await res.json()) as { result?: T; error?: { code: number; message: string } };
-  if (body.error) throw new FiberError(`${method} failed: ${body.error.message}`, body.error.code);
+  if (body.error) throw new FiberError(`${method} failed: ${body.error.message}`, { code: body.error.code });
   return body.result as T;
 }
 
@@ -153,7 +165,8 @@ const mockVendor: VendorNode = {
   },
   async invoiceStatus(paymentHash) {
     const inv = mockInvoices.get(paymentHash);
-    if (!inv) throw new FiberError("invoice not found");
+    // Mock invoices live in memory; after a restart they're gone and can no longer be paid.
+    if (!inv) return "Expired";
     return mockStatus(inv);
   },
   info: async () => ({ mock: true, role: "vendor" }),

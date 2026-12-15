@@ -1,8 +1,9 @@
-// Sales store. In memory for now (resets when the server restarts).
-// Supabase replaces this on Wednesday; keep the functions, swap the storage.
+// Sales: created when the vendor makes a QR, updated when the vendor node reports a status change.
+// Stored in SQLite (see db.ts), so they survive restarts.
 
 import { randomUUID } from "node:crypto";
 import { config } from "./config";
+import { db } from "./db";
 import { getFiber, type InvoiceStatus } from "./fiber";
 import { formatIdr, idrToShannons } from "./money";
 
@@ -23,11 +24,40 @@ export interface Sale {
   paidAt?: string;
 }
 
-const g = globalThis as unknown as { __warungSales?: Map<string, Sale> };
-const store = (g.__warungSales ??= new Map());
-
 export const MIN_IDR = 1_000;
 export const MAX_IDR = 5_000_000;
+
+interface SaleRow {
+  id: string;
+  shop_name: string;
+  idr: number;
+  shannons: string;
+  description: string;
+  invoice_address: string;
+  payment_hash: string;
+  status: SaleStatus;
+  mode: "mock" | "rpc";
+  created_at: string;
+  expires_at: string;
+  paid_at: string | null;
+}
+
+function fromRow(r: SaleRow): Sale {
+  return {
+    id: r.id,
+    shopName: r.shop_name,
+    idr: r.idr,
+    shannons: r.shannons,
+    description: r.description,
+    invoiceAddress: r.invoice_address,
+    paymentHash: r.payment_hash,
+    status: r.status,
+    mode: r.mode,
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+    paidAt: r.paid_at ?? undefined,
+  };
+}
 
 export async function createSale(idr: number): Promise<Sale> {
   const fiber = getFiber();
@@ -53,12 +83,21 @@ export async function createSale(idr: number): Promise<Sale> {
     createdAt: new Date(now).toISOString(),
     expiresAt: new Date(now + config.invoiceExpirySeconds * 1000).toISOString(),
   };
-  store.set(sale.id, sale);
+
+  db()
+    .prepare(
+      `INSERT INTO sales (id, shop_name, idr, shannons, description, invoice_address, payment_hash,
+                          status, mode, created_at, expires_at)
+       VALUES (@id, @shopName, @idr, @shannons, @description, @invoiceAddress, @paymentHash,
+               @status, @mode, @createdAt, @expiresAt)`,
+    )
+    .run(sale);
   return sale;
 }
 
 export function getSale(id: string): Sale | undefined {
-  return store.get(id);
+  const row = db().prepare("SELECT * FROM sales WHERE id = ?").get(id) as SaleRow | undefined;
+  return row && fromRow(row);
 }
 
 function fromInvoiceStatus(s: InvoiceStatus): SaleStatus {
@@ -77,17 +116,27 @@ function fromInvoiceStatus(s: InvoiceStatus): SaleStatus {
 /** Ask the vendor node for the latest invoice status. Only pending sales are checked. */
 export async function refreshSale(sale: Sale): Promise<Sale> {
   if (sale.status !== "pending") return sale;
-  const status = fromInvoiceStatus(await getFiber().vendor.invoiceStatus(sale.paymentHash));
-  if (status !== sale.status) {
-    sale.status = status;
-    if (status === "paid") sale.paidAt = new Date().toISOString();
-  }
-  return sale;
+
+  const fiber = getFiber();
+  // A sale made in the other mode (mock vs real nodes) can't be checked by this one; leave it.
+  if (sale.mode !== fiber.mode) return sale;
+
+  const status = fromInvoiceStatus(await fiber.vendor.invoiceStatus(sale.paymentHash));
+  if (status === sale.status) return sale;
+
+  const paidAt = status === "paid" ? new Date().toISOString() : undefined;
+  // Only move a sale out of "pending" once, even if two requests check it at the same moment.
+  db()
+    .prepare("UPDATE sales SET status = ?, paid_at = ? WHERE id = ? AND status = 'pending'")
+    .run(status, paidAt ?? null, sale.id);
+  return getSale(sale.id) ?? sale;
 }
 
 export function listTodaysSales(): Sale[] {
-  const today = new Date().toDateString();
-  return [...store.values()]
-    .filter((s) => new Date(s.createdAt).toDateString() === today)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const rows = db()
+    .prepare("SELECT * FROM sales WHERE created_at >= ? ORDER BY created_at DESC")
+    .all(startOfToday.toISOString()) as SaleRow[];
+  return rows.map(fromRow);
 }

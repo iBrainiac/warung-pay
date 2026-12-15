@@ -7,7 +7,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { LangToggle } from "@/components/LangToggle";
 import { ModeBadge } from "@/components/ModeBadge";
-import { useLang, type Lang } from "@/lib/i18n";
+import { errorMessageKey, useLang, type Lang, type MessageKey } from "@/lib/i18n";
 import { formatCkb, formatIdr, formatUsd } from "@/lib/money";
 import type { Sale } from "@/lib/sales";
 
@@ -20,12 +20,17 @@ export default function PayPage() {
   const [rates, setRates] = useState<Rates | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Errors are stored as message keys, so they re-translate when the language changes.
+  const [error, setError] = useState<MessageKey | null>(null);
 
   async function load() {
-    const res = await fetch(`/api/invoice/${params.id}`, { cache: "no-store" });
+    const res = await fetch(`/api/invoice/${params.id}`, { cache: "no-store" }).catch(() => null);
+    if (!res) return setError("err_vendor_offline");
     if (res.status === 404) return setNotFound(true);
-    if (!res.ok) return;
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return setError(errorMessageKey(data.code));
+    }
     const data = (await res.json()) as { sale: Sale; rates: Rates };
     setSale(data.sale);
     setRates(data.rates);
@@ -48,7 +53,7 @@ export default function PayPage() {
         setPaying(false);
       } else if (tries >= 30) {
         setPaying(false);
-        setError(t("paymentSlow"));
+        setError("paymentSlow");
       }
     }, 1000);
     return () => clearInterval(timer);
@@ -62,11 +67,12 @@ export default function PayPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: params.id }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
+    }).catch(() => null);
+    if (!res?.ok) {
+      const data = res ? await res.json().catch(() => ({})) : { code: "wallet_offline" };
+      console.warn("[warung-pay] payment failed:", data.error);
       setPaying(false);
-      setError(data.error ?? t("paymentFailed"));
+      setError(errorMessageKey(data.code));
       void load();
     }
   }
@@ -78,7 +84,15 @@ export default function PayPage() {
   );
 
   if (notFound) return shell(<p className="text-center text-stone-600">{t("invalidLink")}</p>);
-  if (!sale || !rates) return shell(<p className="text-center text-stone-500">{t("loading")}</p>);
+  if (!sale || !rates) {
+    return shell(
+      error ? (
+        <p className="rounded-xl bg-red-50 p-3 text-center text-sm text-red-700">{t(error)}</p>
+      ) : (
+        <p className="text-center text-stone-500">{t("loading")}</p>
+      ),
+    );
+  }
 
   if (sale.status === "paid") {
     return (
@@ -114,7 +128,7 @@ export default function PayPage() {
         </p>
       </div>
 
-      {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
 
       {closed ? (
         <p className="rounded-xl bg-amber-50 p-4 text-center text-amber-800">{t("billExpired")}</p>

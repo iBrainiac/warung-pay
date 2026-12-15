@@ -8,8 +8,10 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const sales = listTodaysSales();
-    await Promise.all(sales.filter((s) => s.status === "pending").map((s) => refreshSale(s).catch(() => s)));
+    // Ask the node about any sale still waiting, and use the refreshed rows for the list and totals.
+    const sales = await Promise.all(
+      listTodaysSales().map((s) => (s.status === "pending" ? refreshSale(s).catch(() => s) : s)),
+    );
     const paid = sales.filter((s) => s.status === "paid");
     return NextResponse.json({
       shopName: config.shopName,

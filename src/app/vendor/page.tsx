@@ -6,7 +6,7 @@ import { Keypad } from "@/components/Keypad";
 import { LangToggle } from "@/components/LangToggle";
 import { ModeBadge } from "@/components/ModeBadge";
 import { playPaidChime, unlockAudio } from "@/lib/chime";
-import { useLang, type MessageKey } from "@/lib/i18n";
+import { errorMessageKey, useLang, type MessageKey } from "@/lib/i18n";
 import { formatCkb, formatIdr } from "@/lib/money";
 import type { Sale } from "@/lib/sales";
 
@@ -28,7 +28,9 @@ export default function VendorPage() {
   const [digits, setDigits] = useState("");
   const [sale, setSale] = useState<Sale | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Errors are stored as message keys, so they re-translate when the language changes.
+  const [error, setError] = useState<MessageKey | null>(null);
+  const [connectionLost, setConnectionLost] = useState(false);
   const [summary, setSummary] = useState<SalesResponse | null>(null);
 
   const amount = Number(digits || "0");
@@ -46,8 +48,10 @@ export default function VendorPage() {
   useEffect(() => {
     if (!sale || sale.status !== "pending") return;
     const timer = setInterval(async () => {
-      const res = await fetch(`/api/invoice/${sale.id}`, { cache: "no-store" });
-      if (!res.ok) return;
+      const res = await fetch(`/api/invoice/${sale.id}`, { cache: "no-store" }).catch(() => null);
+      // Node or server unreachable: say so, and keep trying (the customer may already have paid).
+      setConnectionLost(!res?.ok);
+      if (!res?.ok) return;
       const { sale: latest } = (await res.json()) as { sale: Sale };
       if (latest.status !== "pending") {
         if (latest.status === "paid") playPaidChime();
@@ -68,11 +72,15 @@ export default function VendorPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ idr: amount }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? t("createQrFailed"));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        console.warn("[warung-pay] create QR failed:", data.error);
+        setError(errorMessageKey(data.code));
+        return;
+      }
       setSale(data.sale);
-    } catch (e) {
-      setError((e as Error).message);
+    } catch {
+      setError("err_vendor_offline"); // our own server didn't answer
     } finally {
       setBusy(false);
     }
@@ -82,6 +90,7 @@ export default function VendorPage() {
     setSale(null);
     setDigits("");
     setError(null);
+    setConnectionLost(false);
   }
 
   // ---------- paid ----------
@@ -137,7 +146,7 @@ export default function VendorPage() {
       {tab === "sales" ? (
         <SalesList summary={summary} t={t} locale={locale} />
       ) : sale ? (
-        <QrPanel sale={sale} onCancel={newSale} t={t} />
+        <QrPanel sale={sale} onCancel={newSale} t={t} connectionLost={connectionLost} />
       ) : (
         <section className="flex flex-1 flex-col gap-4">
           <div className="rounded-2xl bg-white p-5 text-right shadow-sm">
@@ -160,7 +169,7 @@ export default function VendorPage() {
 
           <Keypad value={digits} onChange={setDigits} deleteLabel={t("deleteKey")} />
 
-          {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+          {error && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
 
           <button
             onClick={createQr}
@@ -175,7 +184,17 @@ export default function VendorPage() {
   );
 }
 
-function QrPanel({ sale, onCancel, t }: { sale: Sale; onCancel: () => void; t: T }) {
+function QrPanel({
+  sale,
+  onCancel,
+  t,
+  connectionLost,
+}: {
+  sale: Sale;
+  onCancel: () => void;
+  t: T;
+  connectionLost: boolean;
+}) {
   const payUrl = typeof window === "undefined" ? "" : `${window.location.origin}/pay/${sale.id}`;
   const expired = sale.status === "expired" || sale.status === "cancelled";
 
@@ -194,9 +213,13 @@ function QrPanel({ sale, onCancel, t }: { sale: Sale; onCancel: () => void; t: T
             <QRCodeSVG value={payUrl} size={240} marginSize={1} />
           </div>
           <p className="text-stone-600">{t("askToScan")}</p>
-          <p className="flex items-center gap-2 text-sm text-stone-500">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" /> {t("waitingPayment")}
-          </p>
+          {connectionLost ? (
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{t("connectionLost")}</p>
+          ) : (
+            <p className="flex items-center gap-2 text-sm text-stone-500">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" /> {t("waitingPayment")}
+            </p>
+          )}
           <a href={payUrl} target="_blank" rel="noreferrer" className="text-sm text-emerald-700 underline">
             {t("openPayLink")}
           </a>

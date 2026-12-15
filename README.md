@@ -39,7 +39,7 @@ Restart `npm run dev`, then check both nodes are reachable: http://localhost:300
 3. The customer taps **Pay**: `POST /api/pay` calls **`send_payment`** on the payer node.
 4. The vendor node reports the invoice as `Paid`, and the vendor screen changes to **LUNAS** with a sound.
 
-Code: Fiber connector in [src/lib/fiber.ts](src/lib/fiber.ts), sales in [src/lib/sales.ts](src/lib/sales.ts), API in [src/app/api](src/app/api).
+Code: Fiber connector in [src/lib/fiber.ts](src/lib/fiber.ts), sales in [src/lib/sales.ts](src/lib/sales.ts) (SQLite via [src/lib/db.ts](src/lib/db.ts)), API in [src/app/api](src/app/api).
 
 ## What is real and what is simulated
 
@@ -48,7 +48,7 @@ Code: Fiber connector in [src/lib/fiber.ts](src/lib/fiber.ts), sales in [src/lib
 | Fiber invoices and payments over a CKB testnet channel (`FIBER_MODE=rpc`) | Real |
 | Customer wallet | Simulated: a demo wallet node run by the server. In production the customer pays from their own Fiber wallet |
 | IDR / CKB / USD rates | Simulated: fixed demo rates (`DEMO_IDR_PER_CKB`, `DEMO_IDR_PER_USD`) |
-| Sales history | Kept in server memory for now; resets on restart |
+| Sales history | Real: stored in SQLite (`data/warung.db`, set by `DATABASE_PATH`) |
 | Cash-out to rupiah | Not built (roadmap) |
 
 ## Security

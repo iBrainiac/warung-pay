@@ -32,6 +32,12 @@ node2/
 *password*
 *credentials*
 
+# --- local database (sales data) ---
+data/
+*.db
+*.db-wal
+*.db-shm
+
 # --- logs and OS clutter ---
 *.log
 npm-debug.log*
